@@ -246,7 +246,7 @@ export const VotingProvider = ({ children }) => {
     };
 
     const onChainChanged = (chainId) => {
-      if (!isSupportedChain(chainId)) {
+      if (!ALLOWED_CHAIN_IDS.has(chainId)) {
         if (switchingNetworkRef.current) {
           // Ignore intermediate chain states while switching.
           return;
