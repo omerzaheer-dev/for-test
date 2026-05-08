@@ -1,6 +1,0 @@
-INFURA_API_KEY=fbc4c01fe0dc40288fc28c50ab42643a
-HTTP_SEPOLIA_PROVIDER=https://sepolia.infura.io/v3/
-HTTP_POLYGON_AMOY_PROVIDER=https://polygon-amoy.infura.io/v3/
-NEXT_PUBLIC_INFURA_API_KEY=fbc4c01fe0dc40288fc28c50ab42643a
-NEXT_PUBLIC_HTTP_SEPOLIA_PROVIDER=https://sepolia.infura.io/v3/
-NEXT_PUBLIC_HTTP_POLYGON_AMOY_PROVIDER=https://polygon-amoy.infura.io/v3/
