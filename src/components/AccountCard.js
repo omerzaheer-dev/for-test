@@ -3,8 +3,21 @@ import React from "react";
 import { useAccount } from "@/context/Account";
 
 const AccountCard = () => {
-  const { currentAccount, currentNetwork, isWalletConnected } = useAccount();
+  const {
+    currentAccount,
+    currentNetwork,
+    isWalletConnected,
+    balance,
+    loadingBalance,
+  } = useAccount();
   const isConnected = isWalletConnected;
+  const symbol = currentNetwork?.includes("Polygon") ? "POL" : "ETH";
+  const formattedBalance =
+    isConnected && !loadingBalance
+      ? `${Number.parseFloat(balance || "0").toFixed(4)} ${symbol}`
+      : loadingBalance
+        ? "Loading..."
+        : `0.0000 ${symbol}`;
 
   return (
     <div className="relative h-full">
@@ -80,10 +93,10 @@ const AccountCard = () => {
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 text-sm text-slate-200 shadow-[0_10px_24px_rgba(0,0,0,0.14)]">
                 <span className="block text-[11px] uppercase tracking-[0.2em] text-slate-400">
-                  Confirmations
+                  Balance
                 </span>
                 <span className="mt-1.5 block text-base font-semibold text-white">
-                  2 blocks
+                  {formattedBalance}
                 </span>
               </div>
               <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 text-sm text-slate-200 shadow-[0_10px_24px_rgba(0,0,0,0.14)]">

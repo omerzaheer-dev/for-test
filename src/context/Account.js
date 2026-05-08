@@ -1,6 +1,11 @@
 "use client";
 
 import React, { useState, useContext, useEffect, useRef } from "react";
+import {
+  fetchLast5Transactions,
+  getBalance,
+  monitorAccount,
+} from "@/utils/transactionListener";
 export const AccountContext = React.createContext();
 
 const NETWORKS = {
@@ -44,6 +49,11 @@ export const VotingProvider = ({ children }) => {
   const [switchingNetworkTo, setSwitchingNetworkTo] = useState("");
   const [error, setError] = useState("");
   const [connectionConfirmedAt, setConnectionConfirmedAt] = useState(0);
+  const [transactions, setTransactions] = useState([]);
+  const [loadingTransactions, setLoadingTransactions] = useState(false);
+  const [balance, setBalance] = useState("0");
+  const [loadingBalance, setLoadingBalance] = useState(false);
+  const [activityNotification, setActivityNotification] = useState("");
   const switchingNetworkRef = useRef("");
   const ALLOWED_CHAIN_IDS = new Set(
     Object.values(NETWORKS).map((network) => network.chainId),
@@ -71,6 +81,10 @@ export const VotingProvider = ({ children }) => {
     setCurrentAccount("");
     setCurrentNetwork("");
     setConnectionConfirmedAt(0);
+    setTransactions([]);
+    setBalance("0");
+    setLoadingTransactions(false);
+    setLoadingBalance(false);
   };
 
   const resolveNetworkName = (chainId) => {
@@ -83,6 +97,28 @@ export const VotingProvider = ({ children }) => {
     setCurrentAccount(account);
     setCurrentNetwork(resolveNetworkName(chainId));
     setConnectionConfirmedAt(Date.now());
+  };
+
+  const getNetworkSymbol = (networkName) => {
+    if (networkName?.includes("Ethereum")) return "ETH";
+    if (networkName?.includes("Polygon")) return "POL";
+    return "ETH";
+  };
+
+  const toDisplayTransaction = (tx) => {
+    const timestamp = tx.timestamp ? Number(tx.timestamp) : null;
+    const relativeTime = timestamp
+      ? `${Math.max(0, Math.floor(Date.now() / 1000 - timestamp))}s ago`
+      : "";
+
+    return {
+      id: tx.id || tx.hash,
+      hash: tx.hash,
+      type: tx.type === "received" ? "Received" : "Sent",
+      status: tx.status || "success",
+      value: tx.value || "0",
+      time: relativeTime,
+    };
   };
 
   const isWalletConnected = Boolean(
@@ -279,6 +315,155 @@ export const VotingProvider = ({ children }) => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isWalletConnected || !currentAccount || !currentNetwork) {
+      setTransactions([]);
+      setBalance("0");
+      setLoadingTransactions(false);
+      setLoadingBalance(false);
+      return;
+    }
+
+    let cancelled = false;
+    let cleanupListener = () => {};
+
+    const start = async () => {
+      setLoadingTransactions(true);
+      setLoadingBalance(true);
+      console.log("[wallet] loading activity for:", {
+        account: currentAccount,
+        network: currentNetwork,
+      });
+
+      // 1) Get initial balance quickly via HTTP RPC.
+      try {
+        console.log("[wallet] step 1: fetching balance...");
+        const latestBalance = await getBalance(currentAccount, currentNetwork);
+        if (!cancelled) {
+          console.log("[wallet] step 1: balance fetched:", latestBalance);
+          setBalance(latestBalance);
+        }
+      } catch (err) {
+        console.error("[wallet] step 1 failed (balance):", err);
+        if (!cancelled) setError("Unable to load account balance");
+      } finally {
+        if (!cancelled) setLoadingBalance(false);
+      }
+
+      // 2) Load recent history (can take longer than balance lookup).
+      try {
+        console.log("[wallet] step 2: fetching last 5 transactions...");
+        const history = await fetchLast5Transactions(currentAccount, currentNetwork);
+        if (!cancelled) {
+          const mapped = history.map(toDisplayTransaction);
+          console.log("[wallet] step 2: raw fetched history:", history);
+          console.log("[wallet] fetched transactions count:", mapped.length);
+          console.log("[wallet] fetched last 5 transactions:", mapped);
+          setTransactions(mapped);
+        }
+      } catch (err) {
+        console.error("[wallet] step 2 failed (transactions):", err);
+        if (!cancelled) setError("Unable to load recent transactions");
+      } finally {
+        if (!cancelled) setLoadingTransactions(false);
+      }
+
+      // 3) Start realtime updates for incoming tx and balance changes.
+      console.log("[wallet] step 3: starting realtime monitor...");
+      cleanupListener = await monitorAccount(currentAccount, currentNetwork, {
+        onTransaction: (tx) => {
+          if (cancelled) return;
+          const parsed = toDisplayTransaction(tx);
+          setTransactions((prev) => {
+            const deduped = prev.filter((item) => item.hash !== parsed.hash);
+            const next = [parsed, ...deduped].slice(0, 5);
+            console.log("[wallet] realtime tx inserted at top:", parsed);
+            console.log("[wallet] updated transactions (max 5):", next);
+            return next;
+          });
+          setLoadingTransactions(false);
+        },
+        onBalanceChange: ({ newBalance, change, type }) => {
+          if (cancelled) return;
+          setBalance(newBalance);
+          if (type === "received") {
+            const symbol = getNetworkSymbol(currentNetwork);
+            const cleanAmount = String(change || "0").replace("-", "");
+            setActivityNotification(`Received ${cleanAmount} ${symbol}`);
+          } else if (type === "sent") {
+            const symbol = getNetworkSymbol(currentNetwork);
+            const cleanAmount = String(change || "0").replace("-", "");
+            setActivityNotification(`Sent ${cleanAmount} ${symbol}`);
+          }
+
+          // Keep first block (transactions list) synced when balance event fires.
+          fetchLast5Transactions(currentAccount, currentNetwork)
+            .then((latest) => {
+              if (cancelled) return;
+              const mappedLatest = latest.map(toDisplayTransaction);
+              setTransactions((prev) => {
+                const merged = [...mappedLatest, ...prev];
+                const deduped = [];
+                const seen = new Set();
+                for (const tx of merged) {
+                  if (!tx?.hash || seen.has(tx.hash)) continue;
+                  seen.add(tx.hash);
+                  deduped.push(tx);
+                  if (deduped.length >= 5) break;
+                }
+                return deduped;
+              });
+            })
+            .catch((err) => {
+              console.warn("[wallet] tx refresh after balance event failed:", err);
+            });
+        },
+        onError: (message) => {
+          if (!cancelled) {
+            setError(message || "Realtime listener error");
+          }
+        },
+      });
+
+      // 4) Fallback sync: poll last 5 so UI stays correct if WS misses an event.
+      const syncInterval = setInterval(async () => {
+        if (cancelled) return;
+        try {
+          const latest = await fetchLast5Transactions(currentAccount, currentNetwork);
+          if (cancelled) return;
+          const mappedLatest = latest.map(toDisplayTransaction);
+          setTransactions((prev) => {
+            const merged = [...mappedLatest, ...prev];
+            const deduped = [];
+            const seen = new Set();
+            for (const tx of merged) {
+              if (!tx?.hash || seen.has(tx.hash)) continue;
+              seen.add(tx.hash);
+              deduped.push(tx);
+              if (deduped.length >= 5) break;
+            }
+            return deduped;
+          });
+        } catch (err) {
+          console.warn("[wallet] periodic tx sync failed:", err);
+        }
+      }, 20000);
+
+      const previousCleanup = cleanupListener;
+      cleanupListener = () => {
+        clearInterval(syncInterval);
+        previousCleanup();
+      };
+    };
+
+    start();
+
+    return () => {
+      cancelled = true;
+      cleanupListener();
+    };
+  }, [isWalletConnected, currentAccount, currentNetwork]);
+
   return (
     <AccountContext.Provider
       value={{
@@ -295,6 +480,12 @@ export const VotingProvider = ({ children }) => {
         setSwitchingNetworkTo,
         connectionConfirmedAt,
         isWalletConnected,
+        transactions,
+        loadingTransactions,
+        balance,
+        loadingBalance,
+        activityNotification,
+        setActivityNotification,
       }}
     >
       {children}

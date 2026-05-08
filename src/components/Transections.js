@@ -1,99 +1,9 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { useAccount } from "@/context/Account";
-
-const NETWORK_RPC = {
-  "Ethereum Sepolia": "https://rpc.sepolia.org",
-  "Polygon Amoy": "https://rpc-amoy.polygon.technology",
-};
-
-const MAX_BLOCKS_TO_SCAN = 35;
-const MAX_TRANSACTIONS = 10;
 
 const shortHash = (value) =>
   value ? `${value.slice(0, 10)}...${value.slice(-8)}` : "N/A";
-
-const formatRelativeTime = (unixSeconds) => {
-  if (!unixSeconds) return "";
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
-  if (diff < 60) return `${diff}s ago`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return `${Math.floor(diff / 86400)}d ago`;
-};
-
-const weiToEthString = (weiHex) => {
-  if (!weiHex) return "0";
-  const wei = BigInt(weiHex);
-  const base = 10n ** 18n;
-  const whole = wei / base;
-  const fraction = wei % base;
-  if (fraction === 0n) return whole.toString();
-  const fractionPadded = fraction.toString().padStart(18, "0").slice(0, 4);
-  return `${whole}.${fractionPadded}`.replace(/\.$/, "");
-};
-
-async function rpcCall(rpcUrl, method, params) {
-  const response = await fetch(rpcUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: Date.now(),
-      method,
-      params,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`RPC request failed with ${response.status}`);
-  }
-
-  const payload = await response.json();
-  if (payload.error) {
-    throw new Error(payload.error.message || "RPC returned an error");
-  }
-
-  return payload.result;
-}
-
-async function fetchRecentTransactions(rpcUrl, account) {
-  const normalizedAccount = account.toLowerCase();
-  const latestBlockHex = await rpcCall(rpcUrl, "eth_blockNumber", []);
-  const latestBlock = parseInt(latestBlockHex, 16);
-  const collected = [];
-
-  for (
-    let blockNumber = latestBlock;
-    blockNumber >= 0 && latestBlock - blockNumber <= MAX_BLOCKS_TO_SCAN;
-    blockNumber -= 1
-  ) {
-    if (collected.length >= MAX_TRANSACTIONS) break;
-    const blockHex = `0x${blockNumber.toString(16)}`;
-    const block = await rpcCall(rpcUrl, "eth_getBlockByNumber", [blockHex, true]);
-    if (!block || !block.transactions?.length) continue;
-
-    for (const tx of block.transactions) {
-      const from = tx.from?.toLowerCase();
-      const to = tx.to?.toLowerCase();
-      const isRelated = from === normalizedAccount || to === normalizedAccount;
-      if (!isRelated) continue;
-
-      collected.push({
-        id: tx.hash,
-        hash: tx.hash,
-        type: from === normalizedAccount ? "Sent" : "Received",
-        status: "success",
-        time: formatRelativeTime(parseInt(block.timestamp, 16)),
-        value: weiToEthString(tx.value),
-      });
-
-      if (collected.length >= MAX_TRANSACTIONS) break;
-    }
-  }
-
-  return collected;
-}
 
 function TransactionsList({ transactions, loading, fetchError }) {
   return (
@@ -163,48 +73,12 @@ function TransactionsList({ transactions, loading, fetchError }) {
   );
 }
 function Transections() {
-  const { currentAccount, currentNetwork, isWalletConnected } = useAccount();
-  const [transactions, setTransactions] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [fetchError, setFetchError] = useState("");
-
-  useEffect(() => {
-    let ignore = false;
-
-    const load = async () => {
-      if (!isWalletConnected || !currentAccount || !currentNetwork) {
-        setTransactions([]);
-        setFetchError("");
-        return;
-      }
-
-      const rpcUrl = NETWORK_RPC[currentNetwork];
-      if (!rpcUrl) {
-        setTransactions([]);
-        setFetchError("Unsupported network for transaction history");
-        return;
-      }
-
-      setLoading(true);
-      setFetchError("");
-      try {
-        const results = await fetchRecentTransactions(rpcUrl, currentAccount);
-        if (!ignore) setTransactions(results);
-      } catch {
-        if (!ignore) {
-          setTransactions([]);
-          setFetchError("Unable to fetch recent transactions right now");
-        }
-      } finally {
-        if (!ignore) setLoading(false);
-      }
-    };
-
-    load();
-    return () => {
-      ignore = true;
-    };
-  }, [currentAccount, currentNetwork, isWalletConnected]);
+  const {
+    transactions,
+    loadingTransactions: loading,
+    error,
+  } = useAccount();
+  const fetchError = error;
 
   return (
     <div>

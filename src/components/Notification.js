@@ -11,6 +11,8 @@ function Notification({}) {
     currentAccount,
     currentNetwork,
     connectionConfirmedAt,
+    activityNotification,
+    setActivityNotification,
   } = useAccount();
 
   // Handle switching network notification
@@ -68,6 +70,24 @@ function Notification({}) {
       return () => clearTimeout(timeout);
     }
   }, [error, setError]);
+
+  useEffect(() => {
+    if (!activityNotification) return;
+    setNotification({
+      id: "activity-notification",
+      message: activityNotification,
+      type: "success",
+    });
+
+    const timeout = setTimeout(() => {
+      setNotification((prev) =>
+        prev?.id === "activity-notification" ? null : prev,
+      );
+      setActivityNotification("");
+    }, 3500);
+
+    return () => clearTimeout(timeout);
+  }, [activityNotification, setActivityNotification]);
 
   if (!notification) return null;
 
